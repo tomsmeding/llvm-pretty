@@ -1,6 +1,69 @@
 # Revision history for llvm-pretty
 
-## 0.14.0.0 (pending)
+## next
+
+* Support LLVM 23:
+  * `DIBasicType'` now has additional `dibt{Scope,File,Line}` fields.
+  * `DICompileUnit'` now has an additional `dicuDialect :: Maybe
+    DwarfLLVMLangDialect` field, where the new `DwarfLLVMLangDialect` data type
+    enumerates all currently supported dialects.
+* Redefine `LLVM` and `BB` monads as type synonyms for `LLVMT Id` and `BBT Id`.
+* `DINameSpace` is updated to add the `exportSymbols` flag.
+* BREAKING CHANGE: `DINameSpace` is modified to allow the `scope` field to be `null`.  Emitting
+  the `scope` field is *required* and LLVM tooling will fail if it is not present,
+  so this field is converted to a `Maybe` where `Nothing` indicates a `null`
+  value which must be pretty-printed.
+* The `DIImportedEntity` field is updated to add the new `elements` field added
+  in LLVM 14.
+* Fix a bug that caused data layout strings containing only a single native
+  integer width specified (e.g., `n32`) to fail to parse.
+* BREAKING CHANGE: the `Load` and `Store` instructions have a new first field
+  that records whether the access is volatile, and `ppLoad` and `ppStore` take
+  it as a new first argument.  The `volatile` keyword is pretty-printed.
+
+## 0.15.0.0 -- 2026-08-27
+
+* Add `LLVM.Combine` module with `llvmModuleCombine` function.  This is the
+  proper way to combine two LLVM `Module` definitions and maintain integrity
+  (e.g. roughly equivalent to `llvm-link`).  The `Module` Semigroup instance is
+  unsafe and is deprecated (along with the Monoid instance) and scheduled for
+  removal.  Note that `llvmModuleCombine` does not do significant error detection
+  and it's up to the caller to determine that the modules should be combined.
+  See the documentation for `llvmModuleCombine` for more details.
+
+* Support LLVM 22:
+  * `DICompileUnit'` now has an additional `dicuSourceLanguageVersion :: Word64`
+    field.
+  * `DIBasicType'` now has an additional `dibtDataSize :: Word32` field.
+
+* Support LLVM 21:
+  * Added support for the `DISubrangeType` metadata.
+  * Added support for the `DIFixedPointType` metadata.
+
+* Corrected the printing of non-normal single-precision floating point
+  constants.
+
+* Added missing `FloatType` case `BFloat` for 16-bit "Brain" floats.
+
+* Added missing `Value'` cases for floating point types:
+  * `ValHalf` containing an `FPHalfValue` (a wrapper around `Word16`)
+  * `ValBFloat` containing an `FPBFloatValue` (a wrapper around `Word16`)
+  * `ValFP128` containing an `FP128Value` (a wrapper around two `Word64`)
+  * `ValFP128_PPC` containing an `FP128_PPCValue`
+    (a wrapper around two `Double`s)
+
+* Added the `atFileLines` function to `DebugUtils.hs` which retrieves the
+  statements associated with a specific source file and line number for user
+  processing.
+
+* Added the `ppModuleAtLine` which can be used to pretty-print only the portion
+  of the bitcode that is associated with a specific source file and line number
+  (this uses the new `atFileLines` function internally).
+
+* Breaking change: Unnamed metadata indexes are in an `UnnamedMdIdx` newtype
+  wrapper now instead of being an undecorated `Int`.
+
+## 0.14.0.0 -- 2026-01-23
 
 * Changes to support LLVM 19 (some of these changes are not backward-compatible):
   * Changes to `LayoutSpec` for DataLayout:
@@ -55,6 +118,9 @@
 
   This allows them to encode non-constant sizes and offsets (a capability used
   by Ada, for instance) in LLVM 21 or later.
+* Added the `bbStmtModifier` which can be used to modify individual statements as
+  they are emitted from the top-level instruction generator functions (e.g to add
+  Debug Metadata to each statement).
 * Fix a bug that would cause `indirectbr` statements to be pretty-printed
   incorrectly.
 

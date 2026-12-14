@@ -1,8 +1,10 @@
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE ImplicitParams #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE Rank2Types #-}
+{-# LANGUAGE TypeApplications #-}
 
 -- |
 -- Module      :  Text.LLVM.PP
@@ -15,22 +17,177 @@
 --
 -- This is the pretty-printer for llvm assembly versions 3.6 and lower.
 --
-module Text.LLVM.PP where
+module Text.LLVM.PP
+  (
+    Config(Config, cfgVer), withConfig
+  , Fmt
+  , LLVMVer, llvmVer, llvmVerToString
+  , llvmVlatest, llvmV3_5, llvmV3_6, llvmV3_7, llvmV3_8
+  , ppLLVM, ppLLVM35, ppLLVM36, ppLLVM37, ppLLVM38
+  , LLVMPretty(llvmPP)
+  , ppModule
+  , ppSourceName
+  , ppNamedMd
+  , ppUnnamedMd
+  , ppGlobalAlias
+  , ppTargetTriple
+  , ppDataLayout
+  , ppLayoutSpec
+  , ppPointerSize
+  , ppStorage
+  , ppAlignment
+  , ppFunctionPointerAlignType
+  , ppMangling
+  , ppInlineAsm
+  , ppIdent
+  , ppSymbol
+  , ppPrimType
+  , ppFloatType
+  , ppType
+  , ppTypeDecl
+  , ppGlobal
+  , ppGlobalMetadata
+  , ppGlobalAttrs
+  , ppDeclare
+  , ppComdatName
+  , ppComdat
+  , ppSelectionKind
+  , ppDefineSig
+  , ppDefine
+  , ppFunAttr
+  , ppLabelDef
+  , ppLabel
+  , PrettyLabel(ppLabel')
+  , ppBasicBlock
+  , ppStmt
+  , ppAttachedMetadata
+  , ppLinkage
+  , ppVisibility
+  , ppGC
+  , ppTyped
+  , ppSignBits
+  , ppExact
+  , ppArithOp
+  , ppUnaryArithOp
+  , ppBitOp
+  , ppConvOp
+  , ppAtomicOrdering
+  , ppAtomicOp
+  , ppScope
+  , ppInstr
+  , ppLoad
+  , ppStore
+  , ppClauses
+  , ppClause
+  , ppTypedLabel
+  , ppSwitchEntry
+  , ppVectorIndex
+  , ppAlign
+  , ppAlloca
+  , ppCall
+  , ppCallBr
+  , ppCallSym
+  , ppGEP
+  , ppInvoke
+  , ppPhiArg
+  , ppICmpOp
+  , ppFCmpOp
+  , ppValue'
+  , ppValue
+  , ppValMd'
+  , ppValMd
+  , ppDebugLoc'
+  , ppDebugLoc
+  , ppTypedValMd
+  , ppMetadata
+  , ppMetadataNode'
+  , ppMetadataNode
+  , ppStringLiteral
+  , ppAsm
+  , ppConstExpr'
+  , ppConstExpr
+  , ppGepFlags
+  , ppDebugInfo'
+  , ppDebugRecords
+  , ppDebugRecord'
+  , ppDbgRecValue'
+  , ppDbgRecDeclare'
+  , ppDbgRecAssign'
+  , ppDbgRecValueSimple'
+  , ppDebugInfo
+  , ppDIImportedEntity'
+  , ppDIImportedEntity
+  , ppDILabel'
+  , ppDILabel
+  , ppDINameSpace'
+  , ppDINameSpace
+  , ppDITemplateTypeParameter'
+  , ppDITemplateTypeParameter
+  , ppDITemplateValueParameter'
+  , ppDITemplateValueParameter
+  , ppDIBasicType'
+  , ppDISubrangeType'
+  , ppDISubrangeType
+  , ppDICompileUnit'
+  , ppDICompileUnit
+  , ppDwarfLLVMLangDialect
+  , ppFlags
+  , ppDICompositeType'
+  , ppDICompositeType
+  , ppDIDerivedType'
+  , ppDIDerivedType
+  , ppDIEnumerator
+  , ppDIFixedPointType'
+  , ppDIFixedPointType
+  , ppDIExpression
+  , ppDIFile
+  , ppDIGlobalVariable'
+  , ppDIGlobalVariable
+  , ppDIGlobalVariableExpression'
+  , ppDIGlobalVariableExpression
+  , ppDILexicalBlock'
+  , ppDILexicalBlock
+  , ppDILexicalBlockFile'
+  , ppDILexicalBlockFile
+  , ppDILocalVariable'
+  , ppDILocalVariable
+  , ppDISubprogram'
+  , ppDISubprogram
+  , ppDISubrange'
+  , ppDISubrange
+  , ppDISubroutineType'
+  , ppDISubroutineType
+  , ppDIArgList'
+  , ppDIArgList
+  , ppModuleAtLine
+  , ppArgList
+  , ppBool
+  , ppInt64ValMd'
+  , ppSizeOrOffsetValMd'
+  , ppMaybe
+  , hex
+  , onlyOnLLVM
+  , droppedInLLVM
+  )
+where
 
 import Text.LLVM.AST
+import Text.LLVM.DebugUtils
 import Text.LLVM.Triple.AST (TargetTriple)
 import Text.LLVM.Triple.Print (printTriple)
 
 import Control.Applicative ((<|>))
-import Data.Bits ( shiftR, (.&.) )
+import Data.Bits ( shiftL, shiftR, (.|.), (.&.) )
+import Data.Bool ( bool )
 import Data.Char (isAlphaNum,isAscii,isDigit,isPrint,ord,toUpper)
 import Data.List ( intersperse, nub )
 import qualified Data.Map as Map
 import Data.Maybe (catMaybes,fromMaybe,isJust)
-import GHC.Float (castDoubleToWord64, float2Double)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat, float2Double)
 import Numeric (showHex)
 import Text.PrettyPrint.HughesPJ
 import Data.Int
+import Data.Word (Word16, Word32)
 import Prelude hiding ((<>))
 
 
@@ -73,8 +230,8 @@ llvmV3_8 = 3
 -- this is used for defaulting and otherwise reporting the maximum LLVM version
 -- known to be supported.
 llvmVlatest :: LLVMVer
-llvmVlatest = 19
-
+llvmVlatest = 22 -- If you update this, make sure to also update the latest LLVM
+                 -- version mentioned in the README.
 
 -- | The differences between various versions of the llvm textual AST.
 newtype Config = Config { cfgVer :: LLVMVer }
@@ -159,11 +316,11 @@ ppSourceName (Just sn) = "source_filename" <+> char '=' <+> doubleQuotes (text s
 ppNamedMd :: Fmt NamedMd
 ppNamedMd nm =
   sep [ ppMetadata (text (nmName nm)) <+> char '='
-      , ppMetadata (braces (commas (map (ppMetadata . int) (nmValues nm)))) ]
+      , ppMetadata (braces (commas (map (ppMetadata . int . unnamedMdIdx) (nmValues nm)))) ]
 
 ppUnnamedMd :: Fmt UnnamedMd
 ppUnnamedMd um =
-  sep [ ppMetadata (int (umIndex um)) <+> char '='
+  sep [ ppMetadata (int (unnamedMdIdx $ umIndex um)) <+> char '='
       , distinct <+> ppValMd (umValues um) ]
   where
   distinct | umDistinct um = "distinct"
@@ -310,6 +467,7 @@ ppPrimType Metadata       = "metadata"
 
 ppFloatType :: Fmt FloatType
 ppFloatType Half      = "half"
+ppFloatType BFloat    = "bfloat"
 ppFloatType Float     = "float"
 ppFloatType Double    = "double"
 ppFloatType Fp128     = "fp128"
@@ -413,25 +571,28 @@ ppSelectionKind k =
       ComdatNoDuplicates    -> "noduplicates"
       ComdatSameSize        -> "samesize"
 
-ppDefine :: Fmt Define
-ppDefine d = "define"
-         <+> ppMaybe ppLinkage (defLinkage d)
-         <+> ppMaybe ppVisibility (defVisibility d)
-         <+> ppType (defRetType d)
-         <+> ppSymbol (defName d)
-          <> ppArgList (defVarArgs d) (map (ppTyped ppIdent) (defArgs d))
-         <+> hsep (ppFunAttr <$> defAttrs d)
-         <+> ppMaybe (\s  -> "section" <+> doubleQuotes (text s)) (defSection d)
-         <+> ppMaybe (\gc -> "gc" <+> ppGC gc) (defGC d)
-         <+> ppMds (defMetadata d)
-         <+> char '{'
-         $+$ vcat (map ppBasicBlock (defBody d))
-         $+$ char '}'
+ppDefineSig :: Fmt Define
+ppDefineSig d = "define"
+                <+> ppMaybe ppLinkage (defLinkage d)
+                <+> ppMaybe ppVisibility (defVisibility d)
+                <+> ppType (defRetType d)
+                <+> ppSymbol (defName d)
+                <> ppArgList (defVarArgs d) (map (ppTyped ppIdent) (defArgs d))
+                <+> hsep (ppFunAttr <$> defAttrs d)
+                <+> ppMaybe (\s  -> "section" <+> doubleQuotes (text s)) (defSection d)
+                <+> ppMaybe (\gc -> "gc" <+> ppGC gc) (defGC d)
+                <+> ppMds (defMetadata d)
   where
   ppMds mdm =
     case Map.toList mdm of
       [] -> empty
       mds -> hsep [ "!" <> text k <+> ppValMd md | (k, md) <- mds ]
+
+ppDefine :: Fmt Define
+ppDefine d = ppDefineSig d
+             <+> char '{'
+             $+$ vcat (map ppBasicBlock (defBody d))
+             $+$ char '}'
 
 -- FunAttr ---------------------------------------------------------------------
 
@@ -482,6 +643,39 @@ ppLabel (Anon i)  = char '%' <> int i
 ppBasicBlock :: Fmt BasicBlock
 ppBasicBlock bb = ppMaybe ppLabelDef (bbLabel bb)
               $+$ nest 2 (vcat (map ppStmt (bbStmts bb)))
+
+
+-- | Many of the pretty printing functions (based on 'Pretty') in this module are
+-- written for the monomorphized `BlockLabel` version of the AST objects, but
+-- some (those ending with a "tick" or single-quote) support the parameterized form.
+--
+-- When the parameterized label type is known to be 'BlockLabel', then 'ppLabel'
+-- can be passed as this first argument to those pretty printing functions.
+--
+-- When the parameterized label type is not known (e.g. when implementing other
+-- libraries that utilize @llvm-pretty@), the library may need to invoke the
+-- pretty printer without passing an explicit label printer, and can instead use
+-- the following class as a constraint for an instance that will be resolved
+-- later.
+--
+-- For example:
+--
+-- > data Something lab = Something { ..., val :: Value' lab, ... }
+-- >
+-- > instance PrettyLabel lab => Pretty Something where
+-- >   pretty s = .... <> ppValue' ppLabel' <>
+--
+-- Note that the `PrettyLabel` class is very similar to the `Pretty` class, but
+-- unlike the latter's `pretty` method, the `PrettyLabel` returns the `Fmt`
+-- object that allows the pretty-printing to be affected by the implicit `Config`
+-- parameter; this aligns the `PrettyLabel` usage to the other pretty-printing
+-- functions in this module.
+
+class PrettyLabel lab where
+  ppLabel' :: Fmt lab
+
+instance PrettyLabel BlockLabel where
+  ppLabel' = ppLabel
 
 
 -- Statements ------------------------------------------------------------------
@@ -722,14 +916,11 @@ ppInstr instr = case instr of
   Resume tv           -> "resume" <+> ppTyped ppValue tv
   Freeze tv           -> "freeze" <+> ppTyped ppValue tv
 
-ppLoad :: Bool
-       -> Type
-       -> Typed (Value' BlockLabel)
-       -> Maybe AtomicOrdering
+ppLoad :: Bool -> Type -> Typed (Value' BlockLabel) -> Maybe AtomicOrdering
        -> Fmt (Maybe Align)
 ppLoad volatile ty ptr mo ma =
-  "load" <+> (if volatile then "volatile" else empty)
-         <+> (if isAtomic   then "atomic" else empty)
+  "load" <+> (if isAtomic   then "atomic" else empty)
+         <+> opt volatile "volatile"
          <+> (if isExplicit then explicit else empty)
          <+> ppTyped ppValue ptr
          <+> ordering
@@ -753,8 +944,8 @@ ppStore :: Bool
         -> Maybe AtomicOrdering
         -> Fmt (Maybe Align)
 ppStore volatile ptr val mo ma =
-  "store" <+> (if volatile then "volatile" else empty)
-          <+> (if isJust mo  then "atomic" else empty)
+  "store" <+> (if isJust mo  then "atomic" else empty)
+          <+> opt volatile "volatile"
           <+> ppTyped ppValue ptr <> comma
           <+> ppTyped ppValue val
           <+> case mo of
@@ -896,19 +1087,89 @@ ppFCmpOp Fune   = "une"
 ppFCmpOp Funo   = "uno"
 ppFCmpOp Ftrue  = "true"
 
+-- | Pad a string by prepending '0'.
+zerofill :: Int -> String -> String
+zerofill width s =
+  let len = length s
+      padding = if len < width then width - len else 0
+      zeros = take padding $ repeat '0'
+  in
+  zeros ++ s
+
+-- | Check if a half-float is an infinite or NaN value.
+halfBitsIsInfOrNaN :: Word16 -> Bool
+halfBitsIsInfOrNaN x =
+  -- Half floats have a 1-bit sign, 5-bit exponent, and 10-bit
+  -- significand. If the exponent field is all ones, the value
+  -- is either +/- Inf (if the significand is 0) or a Nan.
+  (x .&. 0x7c00) == 0x7c00
+
+-- | Convert the bit representation of a half-float to a single.
+halfToSingleBits :: Word16 -> Word32
+halfToSingleBits x =
+  -- Half floats have a 1-bit sign, 5-bit exponent, and 10-bit
+  -- significand.
+  --
+  -- 32-bit single floats have a 1-bit sign, 8-bit exponent, and
+  -- 23-bit significand. Convert as follows:
+  --    - mask off the sign bit, widen, shift into place
+  --    - mask off the significand, widen, shift into place
+  --      (at the top of the new significand; rest stays 0)
+  --    - mask off the exponent
+  --    - convert it to int; if that's 0, it stays 0
+  --    - otherwise re-offset it, convert to Word32, and shift
+  --
+  let sign = shiftL (fromIntegral (x .&. 0x8000)) (31 - 15)
+      signif = shiftL (fromIntegral (x .&. 0xfff)) (23 - 10)
+      expBits = x .&. 0x7c00
+      expo = case fromIntegral @Word16 @Int (shiftR expBits 10) of
+        0 -> 0
+        n -> shiftL (fromIntegral ((n - 15) + 127)) 23
+  in
+  sign .|. expo .|. signif
+
+-- | Check if a bfloat is an infinite or NaN value.
+bfloatBitsIsInfOrNaN :: Word16 -> Bool
+bfloatBitsIsInfOrNaN x =
+  -- BFloat half floats have a 1-bit sign, 8-bit exponent, and 7-bit
+  -- significand. If the exponent field is all ones, the value
+  -- is either +/- Inf (if the significand is 0) or a Nan.
+  (x .&. 0x7f80) == 0x7f80
+
+-- | Convert the bit representation of a bfloat to a single.
+bfloatToSingleBits :: Word16 -> Word32
+bfloatToSingleBits x =
+  -- Since 32-bit floats are the same layout, just with 16 bits
+  -- more precision, all we need to do is widen and shift left.
+  shiftL (fromIntegral x) 16
+
 ppValue' :: Fmt i -> Fmt (Value' i)
 ppValue' pp val = case val of
   ValInteger i       -> integer i
   ValBool b          -> ppBool b
   -- Note: for +Inf/-Inf/NaNs, we want to output the bit-correct sequence
+  ValHalf (FPHalf x) ->
+    -- Shown in hex as 0H<<4-hex-digits>>, per
+    -- https://llvm.org/docs/LangRef.html#simple-constants
+    if halfBitsIsInfOrNaN x
+      then text "0xH" <> text (zerofill 4 $ showHex x "")
+      else float $ castWord32ToFloat $ halfToSingleBits x
+  ValBFloat (FPBFloat x) ->
+    -- Shown in hex as 0R<<4-hex-digits>>, per
+    -- https://llvm.org/docs/LangRef.html#simple-constants
+    if bfloatBitsIsInfOrNaN x
+      then text "0xR" <> text (zerofill 4 $ showHex x "")
+      else float $ castWord32ToFloat $ bfloatToSingleBits x
   ValFloat f         ->
-    -- WARNING: You should **not** use `castFloatToWord32` or `float` here.  LLVM IR does not
-    -- support 32-bit floating point constants, instead it wants to see 32-bit compatible 64-bit
-    -- constants.  We want to preserve the exact mantissa (zero-extended to the right from 23 to
-    -- 52 bits), which happens to be the behavior of `float2Double`.
-    text "0x" <> text (showHex (castDoubleToWord64 (float2Double f)) "")
+    if isInfinite f || isNaN f
+      -- shown as 0x<<16-hex-digits>>, per
+      -- https://llvm.org/docs/LangRef.html#simple-constants
+      then text "0x" <> text (showHex (castDoubleToWord64 $ float2Double f) "")
+      else float f
   ValDouble d        ->
     if isInfinite d || isNaN d
+      -- shown as 0x<<16-hex-digits>>, per
+      -- https://llvm.org/docs/LangRef.html#simple-constants
       then text "0x" <> text (showHex (castDoubleToWord64 d) "")
       else double d
   ValFP80 (FP80_LongDouble e s) ->
@@ -918,6 +1179,19 @@ ppValue' pp val = case val of
               | otherwise = showHex n
         fld v i = pad ((v `shiftR` (i * 8)) .&. 0xff)
     in "0xK" <> text (foldr (fld e) (foldr (fld s) "" $ reverse [0..7::Int]) [1, 0])
+  ValFP128 (FP128_LongDouble a b) ->
+    -- shown as 0xL<<32-hex-digits>>, per
+    -- https://llvm.org/docs/LangRef.html#simple-constants
+    let print64 k = zerofill 16 $ showHex k "" in
+    "0xL" <> text (print64 a ++ print64 b)
+  ValFP128_PPC (FP128_PPC_DoubleDouble a b) ->
+    -- shown as 0xM<<32-hex-digits>>, per
+    -- https://llvm.org/docs/LangRef.html#simple-constants
+    let print64 k = zerofill 16 $ showHex k ""
+        a' = print64 (castDoubleToWord64 a)
+        b' = print64 (castDoubleToWord64 b)
+    in
+    "0xM" <> text (a' ++ b')
   ValIdent i         -> ppIdent i
   ValSymbol s        -> ppSymbol s
   ValNull            -> "null"
@@ -944,7 +1218,7 @@ ppValMd' :: Fmt i -> Fmt (ValMd' i)
 ppValMd' pp m = case m of
   ValMdString str   -> ppMetadata (ppStringLiteral str)
   ValMdValue tv     -> ppTyped (ppValue' pp) tv
-  ValMdRef i        -> ppMetadata (int i)
+  ValMdRef i        -> ppMetadata (int $ unnamedMdIdx i)
   ValMdNode vs      -> ppMetadataNode' pp vs
   ValMdLoc l        -> ppDebugLoc' pp l
   ValMdDebugInfo di -> ppDebugInfo' pp di
@@ -982,9 +1256,11 @@ ppTypedValMd  = ppTyped ppValMd . Typed (PrimType Metadata)
 ppMetadata :: Fmt Doc
 ppMetadata body = char '!' <> body
 
+ppExplicitMdNull :: Fmt i -> Fmt (Maybe (ValMd' i))
+ppExplicitMdNull pp = maybe "null" (ppValMd' pp)
+
 ppMetadataNode' :: Fmt i -> Fmt [Maybe (ValMd' i)]
-ppMetadataNode' pp vs = ppMetadata (braces (commas (map arg vs)))
-  where arg = maybe ("null") (ppValMd' pp)
+ppMetadataNode' pp vs = ppMetadata (braces (commas (map (ppExplicitMdNull pp) vs)))
 
 ppMetadataNode :: Fmt [Maybe ValMd]
 ppMetadataNode = ppMetadataNode' ppLabel
@@ -1105,6 +1381,8 @@ ppDebugInfo' pp di = case di of
   DebugInfoLocalVariable lv     -> ppDILocalVariable' pp lv
   DebugInfoSubprogram sp        -> ppDISubprogram' pp sp
   DebugInfoSubrange sr          -> ppDISubrange' pp sr
+  DebugInfoSubrangeType srt     -> ppDISubrangeType' pp srt
+  DebugInfoFixedPointType fpt   -> ppDIFixedPointType' pp fpt
   DebugInfoSubroutineType st    -> ppDISubroutineType' pp st
   DebugInfoNameSpace ns         -> ppDINameSpace' pp ns
   DebugInfoTemplateTypeParameter dttp  -> ppDITemplateTypeParameter' pp dttp
@@ -1187,6 +1465,8 @@ ppDIImportedEntity' pp ie = "!DIImportedEntity"
                      , (("file:"   <+>) . ppValMd' pp) <$> diieFile ie
                      , pure ("line:"   <+> integral (diieLine ie))
                      , (("name:"   <+>) . text)        <$> diieName ie
+                     , when' (llvmVer >= 14)
+                       (("elements:" <+>) . ppValMd' pp) <$> diieElements ie
                      ])
 
 ppDIImportedEntity :: Fmt DIImportedEntity
@@ -1210,12 +1490,20 @@ ppDILabel :: Fmt DILabel
 ppDILabel = ppDILabel' ppLabel
 
 ppDINameSpace' :: Fmt i -> Fmt (DINameSpace' i)
-ppDINameSpace' pp ns = "!DINameSpace"
-  <> parens (mcommas [ ("name:"   <+>) . text <$> (dinsName ns)
-                     , pure ("scope:"  <+> ppValMd' pp (dinsScope ns))
-                     , pure ("file:"   <+> ppValMd' pp (dinsFile ns))
-                     , pure ("line:"   <+> integral (dinsLine ns))
-                     ])
+ppDINameSpace' pp ns = "!DINamespace"
+  <> parens (mcommas ([ ("name:"   <+>) . ppStringLiteral <$> (dinsName ns)
+                      -- n.b. scope is required: show "null" on Nothing.
+                      , pure ("scope:" <+> ppExplicitMdNull pp (dinsScope ns))
+                      ]
+                      ++
+                      when' (dinsExportSymbols ns)
+                      [ pure ("exportSymbols:" <+> ppBool (dinsExportSymbols ns))
+                      ]
+                      ++
+                      when' (llvmVer < 5)
+                      [ pure ("file:"   <+> ppValMd' pp (dinsFile ns))
+                      , pure ("line:"   <+> integral (dinsLine ns))
+                      ]))
 
 ppDINameSpace :: Fmt DINameSpace
 ppDINameSpace = ppDINameSpace' ppLabel
@@ -1242,7 +1530,7 @@ ppDITemplateValueParameter = ppDITemplateValueParameter' ppLabel
 
 ppDIBasicType' :: Fmt i -> Fmt (DIBasicType' i)
 ppDIBasicType' pp bt = "!DIBasicType"
-  <> parens (mcommas
+  <> parens (mcommas $
        [ pure ("tag:"      <+> integral (dibtTag bt))
        , pure ("name:"     <+> doubleQuotes (text (dibtName bt)))
        ,     (("size:"     <+>) . ppSizeOrOffsetValMd' pp) <$> dibtSize bt
@@ -1253,7 +1541,40 @@ ppDIBasicType' pp bt = "!DIBasicType"
        , if dibtNumExtraInhabitants bt > 0
          then pure ("numExtraInhabitants:" <+> integral (dibtNumExtraInhabitants bt))
          else Nothing
+       ]
+       ++
+       when' (llvmVer >= 22)
+       [ if dibtDataSize bt > 0
+         then pure ("dataSize:" <+> integral (dibtDataSize bt))
+         else Nothing
+       ]
+       ++
+       when' (llvmVer >= 23)
+       [     (("scope:"          <+>) . ppValMd' pp) <$> (dibtScope bt)
+       ,     (("file:"           <+>) . ppValMd' pp) <$> (dibtFile bt)
+       , pure ("line:"            <+> integral (dibtLine bt))
+       ]
+       )
+
+ppDISubrangeType' :: Fmt i -> Fmt (DISubrangeType' i)
+ppDISubrangeType' pp srt = "!DISubrangeType"
+  <> parens (mcommas
+       [     (("name:"     <+>) . doubleQuotes . text) <$> (disrtName srt)
+       ,     (("file:"     <+>) . ppValMd' pp) <$> (disrtFile srt)
+       , pure ("line:"     <+> integral (disrtLine srt))
+       ,     (("scope:"    <+>) . ppValMd' pp) <$> (disrtScope srt)
+       ,     (("size:"     <+>) . ppValMd' pp) <$> (disrtSize srt)
+       , pure ("align:"    <+> integral (disrtAlign srt))
+       , pure ("flags:"    <+> integral (disrtFlags srt))
+       ,     (("baseType:" <+>) . ppValMd' pp) <$> (disrtBaseType srt)
+       , (("lowerBound:"   <+>) . ppInt64ValMd' True pp) <$> disrtLowerBound srt
+       , (("upperBound:"   <+>) . ppInt64ValMd' True pp) <$> disrtUpperBound srt
+       , (("stride:"       <+>) . ppInt64ValMd' True pp) <$> disrtStride srt
+       , (("bias:"         <+>) . ppInt64ValMd' True pp) <$> disrtBias srt
        ])
+
+ppDISubrangeType :: Fmt DISubrangeType
+ppDISubrangeType = ppDISubrangeType' ppLabel
 
 ppDICompileUnit' :: Fmt i -> Fmt (DICompileUnit' i)
 ppDICompileUnit' pp cu = "!DICompileUnit"
@@ -1287,11 +1608,27 @@ ppDICompileUnit' pp cu = "!DICompileUnit"
        ,     (("sdk:"                   <+>) . doubleQuotes . text)
              <$> (dicuSDK cu)
        ]
+       ++
+       when' (llvmVer >= 22)
+       [ if dicuSourceLanguageVersion cu > 0
+         then pure ("sourceLanguageVersion:" <+> integral (dicuSourceLanguageVersion cu))
+         else Nothing
+       ]
+       ++
+       when' (llvmVer >= 23)
+       [     (("dialect:"               <+>) . ppDwarfLLVMLangDialect) <$> (dicuDialect cu)
+       ]
        )
 
 
 ppDICompileUnit :: Fmt DICompileUnit
 ppDICompileUnit = ppDICompileUnit' ppLabel
+
+-- Based on https://llvm.org/docs/SourceLevelDebugging.html#llvm-language-dialect
+ppDwarfLLVMLangDialect :: Fmt DwarfLLVMLangDialect
+ppDwarfLLVMLangDialect = \case
+  DwarfLLVMLangDialectSimt -> "DW_LLVM_LANG_DIALECT_simt"
+  DwarfLLVMLangDialectTile -> "DW_LLVM_LANG_DIALECT_tile"
 
 ppFlags :: Fmt (Maybe String)
 ppFlags mb = doubleQuotes (maybe empty text mb)
@@ -1357,6 +1694,35 @@ ppDIEnumerator n v u = "!DIEnumerator"
                     , "value:" <+> integral v
                     , "isUnsigned:" <+> ppBool u
                     ])
+
+ppDIFixedPointType' :: Fmt i -> Fmt (DIFixedPointType' i)
+ppDIFixedPointType' pp t = "!DIFixedPointType"
+  <> parens (mcommas $
+       [ pure ("tag:"       <+> integral (difptTag t))
+       ,     (("name:"     <+>) . doubleQuotes . text) <$> (difptName t)
+       ,     (("size:"     <+>) . ppValMd' pp) <$> (difptSize t)
+       , pure ("align:"    <+> integral (difptAlign t))
+       , pure ("encoding:" <+> integral (difptEncoding t))
+       , pure ("flags:"    <+> integral (difptFlags t))
+       ]
+       ++ case difptKind t of
+            FixedPointBinary v ->
+              [ pure "kind: Binary"
+              , pure ("factor:" <+> integral v)
+              ]
+            FixedPointDecimal v ->
+              [ pure "kind: Decimal"
+              , pure ("factor:" <+> integral v)
+              ]
+            FixedPointRational n d ->
+              [ pure "kind: Rational"
+              , pure ("numerator:" <+> integral n)
+              , pure ("denominator:" <+> integral d)
+              ]
+       )
+
+ppDIFixedPointType :: Fmt DIFixedPointType
+ppDIFixedPointType = ppDIFixedPointType' ppLabel
 
 ppDIExpression :: Fmt DIExpression
 ppDIExpression e = "!DIExpression"
@@ -1500,7 +1866,7 @@ ppDISubroutineType' :: Fmt i -> Fmt (DISubroutineType' i)
 ppDISubroutineType' pp st = "!DISubroutineType"
   <> parens (commas
        [ "flags:" <+> integral (distFlags st)
-       , "types:" <+> fromMaybe "null" (ppValMd' pp <$> (distTypeArray st))
+       , "types:" <+> ppExplicitMdNull pp (distTypeArray st)
        ])
 
 ppDISubroutineType :: Fmt DISubroutineType
@@ -1512,6 +1878,66 @@ ppDIArgList' pp args = "!DIArgList"
 
 ppDIArgList :: Fmt DIArgList
 ppDIArgList = ppDIArgList' ppLabel
+
+
+-- -------------------------------------------------------------------
+-- Auxiliary pretty-printing functions
+--
+-- These are alternative pretty-printing functions (instead of the pretty-printers
+-- for the basic AST elements above). These functions can be used in
+-- situations where additional or alternative pretty-printing functionality is
+-- needed.
+
+-- | This is an auxiliary pretty printer for showing just part of a module: the
+-- part corresponding to a specific source file and line in the source file
+-- (whereas ppModule or even ppDefine will show the *entire* module or
+-- definition/function).  A range of lines can be displayed by iterative calls
+-- over multiple lines.
+--
+-- > putStrLn $ ppLLVM llvmVlatest $ ppModuleAtLine "foo.c" 23 llvmModule
+--
+-- The above example shows all the lines in llvmModule that correspond to line 23
+-- of the "foo.c" source file.
+ppModuleAtLine :: (?config :: Config) => String -> Integer -> Fmt Module
+ppModuleAtLine file line =
+  toDoc . atFileLines (AddDocAtLine ?config) (Start empty) file line
+
+-- internal helper for the AtFileLines instance below
+data AddDocAtLine = AddDocAtLine Config
+
+-- internal helper for the AtFileLines instance below
+data DocBld = Start Doc -- ^ at the start: doc-so-far
+            | DF DocBld Define Doc
+              -- ^ atDefine: doc-so-far, the define, and the doc for the body of
+              -- the AtFileLines
+            | BS DocBld (Maybe BlockLabel) Doc
+              -- ^ atBlockStart: doc-so-far, block label (if any), and doc for the
+              -- block body
+
+instance AtFileLines DocBld AddDocAtLine where
+  atDefine _ d docbld = DF docbld d empty
+  atBlockStart _ _dr bb docbld = BS docbld (bbLabel bb) empty
+  atStmt (AddDocAtLine c) _dr br s =
+    let isContig = case br of
+          FirstBlockStmt -> True
+          ContiguousStmt -> True
+          FirstLineStmt -> False
+    in withConfig c $ emit $ bool (text "..." $$) (empty $$) isContig $ ppStmt s
+  atGlobal (AddDocAtLine c) g = withConfig c $ emit $ ppGlobal g
+
+-- internal helper for the AtFileLines instance below
+emit :: Doc -> DocBld -> DocBld
+emit n = \case
+  DF b s d -> DF b s (d $$ n)
+  BS b l d -> BS b l (d $$ n)
+  Start d -> Start (d $$ n)
+
+-- internal helper for the AtFileLines instance below
+toDoc :: Fmt DocBld
+toDoc = \case
+  DF b s d -> toDoc b $$ ppDefineSig s $$ nest 2 d
+  BS b l d -> toDoc b $$ text "" $$ ppMaybe ppLabelDef l $$ d
+  Start d -> d
 
 -- Utilities -------------------------------------------------------------------
 
@@ -1545,7 +1971,7 @@ ppInt64ValMd' canFallBack pp = go
           ValMdValue tv
             | PrimType (Integer _) <- typedType tv
             , ValInteger i <- typedValue tv
-              -> integer i  -- 64 bits is the largest Int, so no conversion needed
+              -> integer i  -- 64 bits is the largest Int, so no conversion needed.
           o@(ValMdDebugInfo (DebugInfoGlobalVariable gv)) ->
             case digvVariable gv of
               Nothing -> when' canFallBack $ ppValMd' pp o

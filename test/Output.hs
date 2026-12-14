@@ -34,7 +34,7 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
         s1 = Effect
              (GEP [GEP_Inbounds] (Alias (Ident "hi")) (Typed Opaque dcu) [])
              mempty []
-        s2 = Effect (Load PtrOpaque (Typed Opaque ValNull) Nothing Nothing)
+        s2 = Effect (Load False (PtrOpaque defaultAddrSpace) (Typed Opaque ValNull) Nothing Nothing)
              mempty
              [ ("location", ValMdLoc $ DebugLoc { dlLine = 12
                                                 , dlCol = 34
@@ -46,9 +46,17 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
              ]
         s3 = Effect
                (IndirectBr
-               (Typed PtrOpaque (ValIdent "addr"))
+               (Typed (PtrOpaque defaultAddrSpace) (ValIdent "addr"))
                [Named "hello", Named "world"])
                [] []
+        reg = Typed (PtrOpaque defaultAddrSpace) (ValIdent "reg")
+        i32 = PrimType (Integer 32)
+        s4 = Effect (Load True i32 reg Nothing (Just 4)) mempty []
+        s5 = Effect (Store True (Typed i32 (ValInteger 1)) reg Nothing (Just 4))
+             mempty []
+        s6 = Effect (Load True i32 reg (Just SeqCst) (Just 4)) mempty []
+        s7 = Effect (Store False (Typed i32 (ValInteger 1)) reg Nothing (Just 4))
+             mempty []
         dcu :: Value
         dcu = ValMd
               $ ValMdDebugInfo
@@ -74,6 +82,8 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
                               , dicuRangesBaseAddress = True
                               , dicuSysRoot = Just "the root"
                               , dicuSDK = Just "SDK"
+                              , dicuSourceLanguageVersion = 0
+                              , dicuDialect = Nothing
                               }
         dtt = ValMdDebugInfo
               $ DebugInfoTemplateTypeParameter
@@ -268,6 +278,44 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
       (ppToText $ ppLLVM llvmVlatest $ ppStmt s3)
 
   ------------------------------------------------------------
+
+  , testCase "Stmt 4" $
+    assertEqLines [sq|
+      A volatile load is marked as such
+      ----
+      load volatile i32, ptr %reg, align 4
+      ----
+      |]
+      (ppToText $ ppLLVM llvmVlatest $ ppStmt s4)
+
+  , testCase "Stmt 5" $
+    assertEqLines [sq|
+      A volatile store is marked as such
+      ----
+      store volatile i32 1, ptr %reg, align 4
+      ----
+      |]
+      (ppToText $ ppLLVM llvmVlatest $ ppStmt s5)
+
+  , testCase "Stmt 6" $
+    assertEqLines [sq|
+      The volatile marker follows the atomic marker
+      ----
+      load atomic volatile i32, ptr %reg seq_cst, align 4
+      ----
+      |]
+      (ppToText $ ppLLVM llvmVlatest $ ppStmt s6)
+
+  , testCase "Stmt 7" $
+    assertEqLines [sq|
+      A store that is not volatile has no marker
+      ----
+      store i32 1, ptr %reg, align 4
+      ----
+      |]
+      (ppToText $ ppLLVM llvmVlatest $ ppStmt s7)
+
+  ------------------------------------------------------------
   -- Verify named labels and label targets are emitted correctly
 
   , testCase "Blk 1, LLVM 3.5" $
@@ -309,13 +357,65 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
       --------
       |]
 
-  -- NOTE: The following tests' expected output may look surprising.  See the "WARNING" note in
-  -- `ppValue'` for details.
-
-  , testCase "Floats should use 64-bit constants" $
+  , testCase "Zero (half float)" $
     assertEqLines
-      (ppToText $ ppLLVM37 ppValue (ValFloat (castWord32ToFloat 0x42280000)))
-      "0x4045000000000000"
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0x0000)))
+      "0.0"
+
+  , testCase "One (half float)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0x3c00)))
+      "1.0"
+
+  , testCase "Two (half float)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0x4000)))
+      "2.0"
+
+  , testCase "Positive Infinity (half float)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0x7c00)))
+      "0xH7c00"
+
+  , testCase "Negative Infinity (half float)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0xfc00)))
+      "0xHfc00"
+
+  , testCase "NaN (half float)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValHalf (FPHalf 0x7c55)))
+      "0xH7c55"
+
+  , testCase "Zero (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0x0000)))
+      "0.0"
+
+  , testCase "One (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0x3f80)))
+      "1.0"
+
+  , testCase "Two (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0x4000)))
+      "2.0"
+
+  , testCase "Positive Infinity (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0x7f80)))
+      "0xR7f80"
+
+  , testCase "Negative Infinity (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0xff80)))
+      "0xRff80"
+
+  , testCase "NaN (bfloat)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValBFloat (FPBFloat 0x7f85)))
+      "0xR7f85"
 
   , testCase "Positive Infinity (float)" $
     assertEqLines
@@ -356,6 +456,21 @@ tests = Tasty.testGroup "LLVM pretty-printing output tests"
     assertEqLines
       (ppToText $ ppLLVM37 ppValue (ValDouble (castWord64ToDouble 0x7FFD000000000000)))
       "0x7ffd000000000000"
+
+  , testCase "Zero (FP80)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValFP80 (FP80_LongDouble 0x0000 0x0000000000000000)))
+      "0xK00000000000000000000"
+
+  , testCase "Zero (FP128)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValFP128 (FP128_LongDouble 0x0000000000000000 0x0000000000000000)))
+      "0xL00000000000000000000000000000000"
+
+  , testCase "Zero (FP128_PPC)" $
+    assertEqLines
+      (ppToText $ ppLLVM37 ppValue (ValFP128_PPC (FP128_PPC_DoubleDouble 0.0 0.0)))
+      "0xM00000000000000000000000000000000"
 
   ]
 
