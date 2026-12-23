@@ -36,7 +36,7 @@ instance HasLabel Instr' where
   relabel f (Alloca t n a)        = Alloca t
                                 <$> traverse (traverse (relabel f)) n
                                 <*> pure a
-  relabel f (Load vol t a mo ma)  = Load vol t
+  relabel f (Load v t a mo ma)    = Load v t
                                 <$> traverse (relabel f) a
                                 <*> pure mo
                                 <*> pure ma

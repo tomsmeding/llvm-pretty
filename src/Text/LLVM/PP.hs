@@ -835,8 +835,8 @@ ppInstr instr = case instr of
   Call tc fmf ty f args  -> ppCall tc fmf ty f args
   CallBr ty f args u es  -> ppCallBr ty f args u es
   Alloca ty len align    -> ppAlloca ty len align
-  Load vol ty ptr mo ma  -> ppLoad vol ty ptr mo ma
-  Store vol a ptr mo ma  -> ppStore vol a ptr mo ma
+  Load v ty ptr mo ma    -> ppLoad v ty ptr mo ma
+  Store v a ptr mo ma    -> ppStore v a ptr mo ma
   Fence scope order      -> "fence" <+> ppScope scope <+> ppAtomicOrdering order
   CmpXchg w v p a n s o o' -> "cmpxchg" <+> opt w "weak"
                          <+> opt v "volatile"
